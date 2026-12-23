@@ -1,0 +1,131 @@
+name: Android APK
+
+# main        -> builds a signed APK and publishes it as a GitHub Release (v1.0.0, v1.0.1, ...)
+# pull request -> builds the same APK and publishes it as a "preview" pre-release for that PR
+# manual       -> Actions tab > Android APK > Run workflow
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # create releases and tags
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # Name: next patch after the newest v1.0.x release, starting at 1.0.0.
+      # Code: run number + 100, so APKs install over the builds made before this repo (codes up to 12).
+      - name: Compute version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAGS=$(gh release list --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName')
+          LAST=$(echo "$TAGS" | sed -nE 's/^v1\.0\.([0-9]+)$/\1/p' | sort -n | tail -1)
+          echo "VERSION_NAME=1.0.$(( ${LAST:--1} + 1 ))" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$(( GITHUB_RUN_NUMBER + 100 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: npm ci
+
+      - name: Check (types, lint, tests)
+        run: |
+          npx tsc --noEmit
+          npx eslint .
+          npx jest
+
+      - name: Set version (versionCode always grows, so each build installs over the last)
+        run: |
+          node -e "
+            const fs = require('fs');
+            const a = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+            a.expo.version = process.env.VERSION_NAME;
+            a.expo.android.versionCode = Number(process.env.VERSION_CODE);
+            fs.writeFileSync('app.json', JSON.stringify(a, null, 2));
+          "
+
+      - name: Expo prebuild (generates android/)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret not set. Releases must be signed with the upload key."
+            exit 1
+          elif [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set. Signing with a throwaway debug key: the next properly signed build will not install over this one."
+            echo "SIGNING=debug" >> "$GITHUB_ENV"
+          else
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
+            node scripts/ci/android-release-signing.js
+            echo "SIGNING=upload" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        # arm64 only: every Android phone from the last ~8 years, and a much smaller, faster build.
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/pitch-please-${VERSION_NAME}.apk"
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pitch-please-${{ env.VERSION_NAME }}
+          path: dist/*.apk
+
+      - name: Publish release (main)
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${VERSION_NAME}" dist/*.apk \
+            --target "${GITHUB_SHA}" \
+            --title "PitchPlease ${VERSION_NAME}" \
+            --notes "Android build from ${GITHUB_SHA::7} (signing: ${SIGNING}). On your phone, download the .apk below and open it to install or update."
+
+      - name: Publish preview (pull request)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: preview-pr${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" dist/*.apk \
+            --prerelease --latest=false \
+            --target "${{ github.event.pull_request.head.sha }}" \
+            --title "Preview: PR #${{ github.event.pull_request.number }} (${VERSION_NAME})" \
+            --notes "Preview build of \"${PR_TITLE}\" (signing: ${SIGNING}). Replaced on every push to the PR."

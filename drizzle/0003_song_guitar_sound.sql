@@ -1,0 +1,1 @@
+ALTER TABLE `songs` ADD `guitar_sound` text DEFAULT 'auto' NOT NULL;

@@ -1,0 +1,208 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<!--
+  PitchPlease tab player. Runs alphaTab (https://alphatab.net, MPL-2.0) inside a WebView.
+  scripts/build-tab-player.js inlines alphaTab, the Bravura music font and the guitar
+  soundfont, so it works fully offline. Controls live in this page so taps count as
+  user gestures and audio can start.
+-->
+<style>
+  :root { --bg:#0E1116; --panel:#161B23; --raised:#1C2330; --border:#262E3B; --muted:#3B4556; --text:#E8ECF2; --dim:#A9B2C1; --amber:#F5A524; --teal:#2DD4BF; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family: system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+  #wrap { position:fixed; top:0; left:0; right:0; bottom:150px; overflow:auto; }
+  #at { min-height:100%; }
+  .at-cursor-bar { background: rgba(245,165,36,0.12); }
+  .at-cursor-beat { background: var(--amber); width: 3px; }
+  .at-selection div { background: rgba(45,212,191,0.18); }
+  .at-highlight * { fill: var(--amber); stroke: var(--amber); }
+  #msg { position:fixed; top:40%; left:0; right:0; text-align:center; color:var(--dim); font-size:14px; padding:0 24px; }
+  #bar { position:fixed; left:0; right:0; bottom:0; height:150px; box-sizing:border-box; padding:10px 12px 14px; background:var(--panel); border-top:1px solid var(--border); display:flex; flex-direction:column; gap:10px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  button, select { font: inherit; font-size:14px; color:var(--text); background:var(--raised); border:1px solid var(--border); border-radius:10px; height:44px; padding:0 12px; }
+  button:disabled { opacity:0.4; }
+  #play { background:var(--amber); color:var(--bg); border-color:var(--amber); font-weight:700; min-width:96px; }
+  button.on { border-color:var(--teal); color:var(--teal); }
+  select { flex:1; min-width:0; }
+  #speed { flex:0 0 92px; }
+  #time { min-width:84px; text-align:right; font-family: ui-monospace, monospace; font-size:13px; color:var(--dim); }
+  #progress { height:4px; background:var(--border); border-radius:2px; overflow:hidden; }
+  #progress div { height:100%; width:0; background:var(--amber); }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="at"></div></div>
+<div id="msg">Loading tab player…</div>
+<div id="bar">
+  <div class="row"><div id="progress" style="flex:1"><div></div></div><span id="time">0:00</span></div>
+  <div class="row">
+    <button id="play" disabled>Play</button>
+    <button id="stop" disabled aria-label="Back to start">⏮</button>
+    <button id="loop" disabled aria-label="Loop">Loop</button>
+    <select id="speed" aria-label="Speed">
+      <option value="0.5">50%</option><option value="0.75">75%</option><option value="1" selected>100%</option><option value="1.25">125%</option>
+    </select>
+  </div>
+  <div class="row">
+    <select id="track" aria-label="Track"></select>
+    <select id="sound" aria-label="Guitar sound">
+      <option value="auto">Sound: from file</option><option value="24">Nylon</option><option value="25">Steel acoustic</option>
+      <option value="27">Clean electric</option><option value="29">Overdrive</option><option value="30">Distortion</option>
+    </select>
+    <select id="view" aria-label="View">
+      <option value="Tab" selected>Tab</option><option value="ScoreTab">Score + tab</option><option value="Score">Score</option>
+    </select>
+  </div>
+</div>
+<script>
+(function () {
+  var DATA = { at: "__ALPHATAB_B64__", font: "__FONT_B64__", sf: "__SOUNDFONT_B64__" };
+  var $ = function (id) { return document.getElementById(id); };
+  function send(m) {
+    var s = JSON.stringify(m);
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(s); else console.log('PP ' + s);
+  }
+  function bytes(b64) {
+    var s = atob(b64), u = new Uint8Array(s.length);
+    for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+    return u;
+  }
+  function fmt(ms) { var s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function showMsg(t) { $('msg').textContent = t || ''; $('msg').style.display = t ? 'block' : 'none'; }
+  window.onerror = function (m) { send({ type: 'error', message: String(m) }); };
+
+  var api = null, pending = null, sfReady = false, sound = 'auto';
+
+  /**
+   * Guitar sounds (GM programs 24-31) switch to the chosen guitar; other instruments keep theirs.
+   * Covers the track's program and any instrument changes inside the song (alphaTex and Guitar Pro
+   * files put one on the first beat). Originals are kept on the objects so "from file" restores them.
+   */
+  function applySound() {
+    if (!api || !api.score) return;
+    var INSTRUMENT = alphaTab.model.AutomationType.Instrument;
+    function pick(orig) { return sound !== 'auto' && orig >= 24 && orig <= 31 ? parseInt(sound, 10) : orig; }
+    api.score.tracks.forEach(function (t) {
+      if (t.__ppProgram === undefined) t.__ppProgram = t.playbackInfo.program;
+      t.playbackInfo.program = pick(t.__ppProgram);
+      t.staves.forEach(function (st) { st.bars.forEach(function (bar) { bar.voices.forEach(function (v) { v.beats.forEach(function (b) {
+        b.automations.forEach(function (a) {
+          if (a.type !== INSTRUMENT) return;
+          if (a.__ppValue === undefined) a.__ppValue = a.value;
+          a.value = pick(a.__ppValue);
+        });
+      }); }); }); });
+    });
+    api.loadMidiForScore();
+  }
+
+  // alphaTab spawns its synth worker from its own script URL, so load it from a blob URL.
+  var atUrl = URL.createObjectURL(new Blob([bytes(DATA.at)], { type: 'application/javascript' }));
+  var tag = document.createElement('script');
+  tag.src = atUrl;
+  tag.onload = init;
+  tag.onerror = function () { send({ type: 'error', message: 'Could not start alphaTab' }); };
+  document.head.appendChild(tag);
+
+  function init() {
+    var at = window.alphaTab;
+    api = new at.AlphaTabApi($('at'), {
+      core: {
+        scriptFile: atUrl,
+        useWorkers: true,
+        smuflFontSources: new Map([['woff2', 'data:font/woff2;base64,' + DATA.font]])
+      },
+      display: {
+        staveProfile: 'Tab',
+        layoutMode: 'Page',
+        scale: 0.95,
+        resources: {
+          staffLineColor: '#3B4556', barSeparatorColor: '#3B4556', barNumberColor: '#A9B2C1',
+          mainGlyphColor: '#E8ECF2', secondaryGlyphColor: '#A9B2C1', scoreInfoColor: '#E8ECF2'
+        }
+      },
+      player: {
+        playerMode: 'EnabledSynthesizer',
+        enableCursor: true,
+        enableAnimatedBeatCursor: true,
+        enableUserInteraction: true,
+        scrollElement: $('wrap'),
+        soundFont: null
+      }
+    });
+
+    // playerReady only fires once a soundfont is in, so load it straight away (it queues until the synth is up).
+    try { api.loadSoundFont(bytes(DATA.sf), false); } catch (e) { send({ type: 'error', message: 'Soundfont: ' + e }); }
+    api.playerReady.on(enable);
+    api.soundFontLoaded.on(function () { sfReady = true; send({ type: 'soundFontLoaded' }); enable(); });
+    api.scoreLoaded.on(function (score) {
+      if (sound !== 'auto') setTimeout(applySound, 0);
+      var sel = $('track');
+      sel.innerHTML = '';
+      score.tracks.forEach(function (t, i) {
+        var o = document.createElement('option'); o.value = String(i); o.textContent = t.name || ('Track ' + (i + 1)); sel.appendChild(o);
+      });
+      sel.style.display = score.tracks.length > 1 ? '' : 'none';
+      // String tunings as MIDI numbers, low string first (alphaTab lists them high to low).
+      var staff = score.tracks[0] && score.tracks[0].staves[0];
+      var tuning = staff && staff.stringTuning && staff.stringTuning.tunings ? staff.stringTuning.tunings.slice().reverse() : [];
+      send({ type: 'loaded', title: score.title || '', artist: score.artist || '', tempo: score.tempo, tuning: tuning, tracks: score.tracks.map(function (t) { return t.name; }) });
+    });
+    api.renderFinished.on(function () { showMsg(''); send({ type: 'rendered' }); });
+    api.playerStateChanged.on(function (e) {
+      var playing = e.state === 1;
+      $('play').textContent = playing ? 'Pause' : 'Play';
+      send({ type: 'state', playing: playing });
+    });
+    var lastPos = 0;
+    api.playerPositionChanged.on(function (e) {
+      var now = Date.now();
+      if (now - lastPos < 200) return;
+      lastPos = now;
+      $('time').textContent = fmt(e.currentTime) + ' / ' + fmt(e.endTime);
+      $('progress').firstChild.style.width = (e.endTime ? (100 * e.currentTime / e.endTime) : 0) + '%';
+    });
+    api.error.on(function (e) { showMsg('Could not open this tab.'); send({ type: 'error', message: (e && e.message) || String(e) }); });
+
+    $('play').onclick = function () { api.playPause(); };
+    $('stop').onclick = function () { api.stop(); };
+    $('loop').onclick = function () { api.isLooping = !api.isLooping; this.classList.toggle('on', api.isLooping); };
+    $('speed').onchange = function () { api.playbackSpeed = parseFloat(this.value); };
+    $('track').onchange = function () { api.renderTracks([api.score.tracks[parseInt(this.value, 10)]]); };
+    $('sound').onchange = function () { sound = this.value; applySound(); send({ type: 'sound', value: sound }); };
+    $('view').onchange = function () { api.settings.display.staveProfile = at.StaveProfile[this.value]; api.updateSettings(); api.render(); };
+
+    window.__api = api;
+    send({ type: 'ready' });
+    if (pending) { var p = pending; pending = null; window.pp(p); }
+  }
+
+  function enable() {
+    var ok = sfReady && api && api.score;
+    ['play', 'stop', 'loop'].forEach(function (id) { $(id).disabled = !ok; });
+  }
+
+  /** Commands from the app: { type: 'load', format: 'file', base64 } or { type: 'load', format: 'alphatex', text }. */
+  window.pp = function (cmd) {
+    if (!api) { pending = cmd; return; }
+    try {
+      if (cmd.type === 'load') {
+        showMsg('Rendering…');
+        sound = cmd.sound || 'auto';
+        $('sound').value = sound;
+        if (cmd.format === 'alphatex') api.tex(cmd.text);
+        else if (!api.load(bytes(cmd.base64), [0])) throw new Error('Unsupported file');
+        setTimeout(enable, 0);
+        api.scoreLoaded.on(function () { setTimeout(enable, 0); });
+      }
+    } catch (e) {
+      showMsg('Could not open this tab: ' + (e && e.message ? e.message : e));
+      send({ type: 'error', message: String(e && e.message ? e.message : e) });
+    }
+  };
+})();
+</script>
+</body>
+</html>
