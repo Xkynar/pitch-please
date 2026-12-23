@@ -55,3 +55,16 @@ export const settings = sqliteTable('settings', {
 });
 
 export type SongRow = typeof songs.$inferSelect;
+
+/** Files kept with a song (PDF tabs, photos...). The files live in <documents>/attachments/. */
+export const songAttachments = sqliteTable('song_attachments', {
+  id: text('id').primaryKey(),
+  songId: text('song_id').notNull(),
+  file: text('file').notNull(),
+  name: text('name').notNull(),
+  mimeType: text('mime_type').notNull().default('application/octet-stream'),
+  size: integer('size').notNull().default(0),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+});
+
+export type SongAttachmentRow = typeof songAttachments.$inferSelect;

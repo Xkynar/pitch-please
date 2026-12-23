@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AttachmentList } from '@/components/attachment-list';
 import { StringStrip } from '@/components/string-strip';
 import { Button, SectionLabel } from '@/components/ui';
 import { SETTING_TUNER_TUNING, setSetting } from '@/data/settings';
@@ -87,6 +88,8 @@ export default function SongScreen() {
           </ScrollView>
         </>
       ) : null}
+
+      <AttachmentList songId={song.id} />
 
       {song.notes ? (
         <>

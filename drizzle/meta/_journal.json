@@ -29,6 +29,13 @@
       "when": 1797367356070,
       "tag": "0003_song_guitar_sound",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797373843594,
+      "tag": "0004_song_attachments",
+      "breakpoints": true
     }
   ]
 }

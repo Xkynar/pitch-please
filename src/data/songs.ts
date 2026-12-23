@@ -7,6 +7,7 @@ import { songs, type SongRow } from '@/db/schema';
 import { newId } from '@/domain/id';
 import { cleanSong, isGuitarSound, type Song, type SongDraft } from '@/domain/song';
 
+import { deleteSongAttachments } from './attachments';
 import { deleteTabFile } from './tab-files';
 
 const toSong = (r: SongRow): Song => ({
@@ -54,6 +55,7 @@ export async function deleteSong(id: string): Promise<void> {
   const before = (await getDb().select().from(songs).where(eq(songs.id, id)))[0];
   await getDb().delete(songs).where(eq(songs.id, id));
   if (before?.tabFile) deleteTabFile(before.tabFile);
+  await deleteSongAttachments(id);
 }
 
 /** Saves only the playback sound, e.g. when it's changed from the player. */

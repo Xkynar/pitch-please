@@ -85,7 +85,8 @@ Each tuning shows its pitches, how it differs from Standard and which of your so
 
 ### 🎵 Your songbook
 
-Each song has its title, artist, tuning, capo, key, notes, links and tab. Search by title or artist, filter by
+Each song has its title, artist, tuning, capo, key, notes, links and tab. Attach the PDF tab, sheet music or
+photos too, and open them from the song. Search by title or artist, filter by
 tuning, and open the tab full screen. Plain-text tabs and chord sheets work too.
 
 </td>
