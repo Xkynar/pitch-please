@@ -115,3 +115,7 @@ Frank Wen (MIT). Fonts: Space Grotesk and JetBrains Mono (OFL).
 PitchPlease is built with React Native and Expo, in TypeScript, with on-device SQLite. Setup, scripts, project
 layout and how the release builds work are in **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**. The design
 notes are in [docs/DESIGN.md](docs/DESIGN.md).
+
+## License
+
+[MIT](LICENSE). The third-party parts listed under Credits keep their own licenses.
