@@ -1,5 +1,5 @@
 import { router, useIsFocused } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -7,7 +7,7 @@ import { playReferenceTone } from '@/audio/reference-tone';
 import { useMicPermission } from '@/audio/use-mic-permission';
 import { usePitch } from '@/audio/use-pitch';
 import { TunerGauge } from '@/components/gauge';
-import { ChevronIcon, SpeakerIcon } from '@/components/icons';
+import { ChevronIcon } from '@/components/icons';
 import { TabHeader } from '@/components/screen';
 import { Button } from '@/components/ui';
 import { SETTING_TUNER_TUNING, useSetting } from '@/data/settings';
@@ -20,6 +20,10 @@ import { colors, fonts, radius, space } from '@/theme';
 
 /** A reading older than this is treated as "no note". */
 const STALE_MS = 1200;
+/** How long a tapped string sounds. The mic hears it too, so readings are ignored until it ends. */
+const TONE_MS = 1500;
+/** Extra wait after a tone, for the speaker's delay. */
+const TONE_TAIL_MS = 300;
 
 function useAppActive() {
   const [active, setActive] = useState(AppState.currentState === 'active');
@@ -40,6 +44,24 @@ function useNow(enabled: boolean, everyMs = 400) {
   return now;
 }
 
+/** Plays a string's note on tap: which one is sounding, and when the mic can be trusted again. */
+function useTone() {
+  const [playing, setPlaying] = useState<number | null>(null);
+  const [quietAt, setQuietAt] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  const play = (index: number, hz: number) => {
+    if (timer.current) clearTimeout(timer.current);
+    playReferenceTone(hz, TONE_MS / 1000);
+    setPlaying(index);
+    setQuietAt(Date.now() + TONE_MS + TONE_TAIL_MS);
+    timer.current = setTimeout(() => setPlaying(null), TONE_MS);
+  };
+  return { playing, quietAt, play };
+}
+
 export default function TunerScreen() {
   const lib = useLibrary();
   const { value: tuningId } = useSetting(SETTING_TUNER_TUNING);
@@ -47,20 +69,18 @@ export default function TunerScreen() {
 
   const focused = useIsFocused();
   const appActive = useAppActive();
-  const [paused, setPaused] = useState(false);
   const { permission, request } = useMicPermission();
-  const listening = focused && appActive && !paused && Platform.OS !== 'web' && permission === 'granted';
-  const { status, reading, error } = usePitch(listening);
+  const listening = focused && appActive && Platform.OS !== 'web' && permission === 'granted';
+  const { status, reading, error, retry } = usePitch(listening);
   const now = useNow(listening);
 
-  // A locked string belongs to one tuning; switching tuning goes back to auto.
-  const [lock, setLock] = useState<{ tuningId: string; index: number } | null>(null);
-  const locked = lock?.tuningId === tuning.id ? lock.index : null;
-  const setLocked = (index: number | null) => setLock(index === null ? null : { tuningId: tuning.id, index });
+  const { playing, quietAt, play } = useTone();
 
   const targets = useMemo(() => tuning.strings.map((s) => stringHz(s, tuning.referenceA4Hz)), [tuning]);
-  const fresh = reading && now - reading.at < STALE_MS && status === 'listening' ? reading : null;
-  const active = locked ?? (fresh ? nearestString(fresh.hz, targets) : null);
+  const fresh =
+    reading && playing === null && reading.at >= quietAt && now - reading.at < STALE_MS && status === 'listening' ? reading : null;
+  // Always automatic: the string closest to what the mic hears.
+  const active = playing ?? (fresh ? nearestString(fresh.hz, targets) : null);
   const cents = fresh && active !== null ? centsOff(fresh.hz, targets[active]) : null;
   const inTune = cents !== null && Math.abs(cents) <= IN_TUNE_CENTS;
   const shown = active !== null ? tuning.strings[active] : null;
@@ -93,7 +113,7 @@ export default function TunerScreen() {
           <Text style={[styles.cents, inTune && { color: colors.teal }]}>
             {cents === null ? ' ' : inTune ? 'In tune' : `${cents > 0 ? '+' : '−'}${Math.abs(Math.round(cents))} cents`}
           </Text>
-          <Text style={styles.status}>{statusLine(status, permission, paused, fresh?.hz ?? null, active, tuning.strings.length, cents, error)}</Text>
+          <Text style={styles.status}>{statusLine(status, permission, playing !== null, fresh?.hz ?? null, active, tuning.strings.length, cents, error)}</Text>
         </View>
 
         {Platform.OS !== 'web' && (permission === 'ask' || permission === 'blocked') && (
@@ -114,38 +134,24 @@ export default function TunerScreen() {
         <View style={styles.strings}>
           {tuning.strings.map((s, i) => {
             const isActive = active === i;
-            const isLocked = locked === i;
             return (
               <Pressable
                 key={i}
-                onPress={() => {
-                  setLocked(isLocked ? null : i);
-                  if (!isLocked && Platform.OS !== 'web') playReferenceTone(targets[i]);
-                }}
-                style={[styles.string, isActive && (inTune ? styles.stringInTune : styles.stringActive), isLocked && styles.stringLocked]}
+                onPress={() => play(i, targets[i])}
+                disabled={Platform.OS === 'web'}
+                style={[styles.string, isActive && (inTune ? styles.stringInTune : styles.stringActive)]}
                 accessibilityRole="button"
-                accessibilityState={{ selected: isLocked }}
-                accessibilityLabel={`String ${stringNumber(i, tuning.strings.length)}, ${s.note}${s.octave}${isLocked ? ', locked' : ''}`}>
+                accessibilityState={{ selected: isActive }}
+                accessibilityLabel={`String ${stringNumber(i, tuning.strings.length)}, ${s.note}${s.octave}. Play`}>
                 <Text style={[styles.stringNote, isActive && { color: colors.bg }]}>{s.note}</Text>
                 <Text style={[styles.stringNum, isActive && { color: colors.bg }]}>{stringNumber(i, tuning.strings.length)}</Text>
               </Pressable>
             );
           })}
         </View>
-        <Text style={styles.hint}>
-          {locked === null ? 'Auto: picks the closest string. Tap a string to hear it and lock it.' : 'Locked. Tap the string again for auto.'}
-        </Text>
+        <Text style={styles.hint}>Tap a string to hear it</Text>
 
-        <View style={styles.actions}>
-          <Button
-            label={active === null ? 'Play tone' : `Play ${tuning.strings[active].note}${tuning.strings[active].octave}`}
-            icon={<SpeakerIcon />}
-            disabled={active === null}
-            onPress={() => active !== null && playReferenceTone(targets[active])}
-            style={{ flex: 1 }}
-          />
-          <Button label={paused ? 'Listen' : 'Pause'} onPress={() => setPaused((p) => !p)} style={{ flex: 1 }} />
-        </View>
+        {status === 'error' && <Button label="Try again" onPress={retry} style={{ marginTop: space.xl }} />}
       </ScrollView>
     </SafeAreaView>
   );
@@ -154,7 +160,7 @@ export default function TunerScreen() {
 function statusLine(
   status: string,
   permission: string,
-  paused: boolean,
+  playing: boolean,
   hz: number | null,
   active: number | null,
   total: number,
@@ -164,9 +170,9 @@ function statusLine(
   if (Platform.OS === 'web') return 'The tuner works in the Android and iOS app.';
   if (permission === 'unknown') return ' ';
   if (permission !== 'granted') return 'Microphone access needed';
-  if (paused) return 'Paused';
+  if (playing) return 'Playing the note';
   if (status === 'starting') return 'Starting microphone…';
-  if (status === 'error') return `Microphone error${error ? `: ${error}` : ''}. Tap Pause, then Listen, to retry.`;
+  if (status === 'error') return `Microphone error${error ? `: ${error}` : ''}.`;
   if (status === 'idle') return ' ';
   if (hz === null || active === null) return 'Play a string';
   const dir = cents === null || Math.abs(cents) <= IN_TUNE_CENTS ? '' : cents > 0 ? ' · tune down' : ' · tune up';
@@ -201,16 +207,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
   },
   stringActive: { backgroundColor: colors.amber },
   stringInTune: { backgroundColor: colors.teal },
-  stringLocked: { borderColor: colors.text },
   stringNote: { fontFamily: fonts.monoBold, fontSize: 18, color: colors.text },
   stringNum: { fontFamily: fonts.mono, fontSize: 10, color: colors.textDim },
   hint: { fontFamily: fonts.regular, fontSize: 12, color: colors.textDim, textAlign: 'center', marginTop: space.sm },
-  actions: { flexDirection: 'row', gap: space.md, marginTop: space.xl },
   notice: { marginTop: space.lg, gap: space.md, padding: space.lg, borderRadius: radius.md, backgroundColor: colors.surface },
   noticeText: { fontFamily: fonts.regular, fontSize: 14, color: colors.text },
 });

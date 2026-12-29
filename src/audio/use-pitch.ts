@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AudioManager, AudioRecorder } from 'react-native-audio-api';
 
 import { detectPitchFast, PitchSmoother } from '@/domain/pitch';
@@ -35,12 +35,19 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
  * Streams the microphone and reports the detected pitch while `enabled`.
  * The caller must have microphone permission first (see useMicPermission).
  * Readings below MIN_CLARITY (noise, the attack of a pluck) are dropped; the last
- * good reading stays until a new one arrives.
+ * good reading stays until a new one arrives. `retry` restarts the mic after an error.
  */
-export function usePitch(enabled: boolean): { status: MicStatus; reading: Reading | null; error?: string } {
+export function usePitch(enabled: boolean): {
+  status: MicStatus;
+  reading: Reading | null;
+  error?: string;
+  retry: () => void;
+} {
   const [status, setStatus] = useState<MicStatus>('idle');
   const [reading, setReading] = useState<Reading | null>(null);
   const [error, setError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const smoother = useRef(new PitchSmoother(3));
 
   useEffect(() => {
@@ -95,7 +102,7 @@ export function usePitch(enabled: boolean): { status: MicStatus; reading: Readin
         recorder.stop().catch(() => {});
       }
     };
-  }, [enabled]);
+  }, [enabled, attempt]);
 
-  return { status: enabled ? status : 'idle', reading, error };
+  return { status: enabled ? status : 'idle', reading, error, retry };
 }

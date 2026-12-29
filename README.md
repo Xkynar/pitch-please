@@ -33,8 +33,8 @@ tab**. Pick a song, tap **Tune to this**, then press play.
 
 ### 🎯 A tuner that knows your tuning
 
-The needle follows your string live, and the strip shows which string you're on. Choose any tuning and the tuner
-checks against it. It turns teal when you're within 5 cents. Tap a string to lock it and hear it.
+Just play: the needle follows your string live, and the tuner works out which string you're on. Choose any
+tuning and it checks against that. The needle turns teal when you're within 5 cents. Tap a string to hear how it should sound.
 
 </td>
 <td width="50%" align="center"><img src="docs/readme/tuner.gif" width="300" alt="Tuner needle moving into tune"></td>
