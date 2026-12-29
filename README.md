@@ -118,4 +118,5 @@ notes are in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## License
 
-[MIT](LICENSE). The third-party parts listed under Credits keep their own licenses.
+[MIT](LICENSE). Bundled third-party work keeps its own licenses: see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

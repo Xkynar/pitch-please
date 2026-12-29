@@ -117,8 +117,3 @@ Concrete stack:
 4. **Tabs (view):** import Guitar Pro / MusicXML / alphaTex files, render, play with loop and tempo control.
 5. **Tabs (author):** write riffs in alphaTex with a live preview, quick-entry helpers for techniques.
 6. **Later:** backup/sync, setlists, metronome, tuning-change helper ("from Standard to DADGAD: lower E, B, E by a whole step").
-
-## 7. Open questions
-- iPhone, Android, or both?
-- Any language/framework you already know or prefer?
-- Do you already have tabs as Guitar Pro files, or mostly text tabs from sites like Ultimate Guitar? (Plain ASCII tabs can be converted to alphaTex, but technique notation in ASCII is inconsistent.)
